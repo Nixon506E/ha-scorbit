@@ -1,0 +1,42 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Scorbit Real-Time Feed",
+        "description": "Enter your Scorbit Developer API key (starts with sb_live_). Your key stays stored securely in Home Assistant and is never sent to browsers.",
+        "data": {
+          "api_key": "Scorbit API Key (sb_live_...)",
+          "base_url": "API Base URL"
+        }
+      },
+      "machines": {
+        "title": "Select Machines to Track",
+        "description": "Choose specific machines to include in this feed, or leave empty to track your API key's entire scope (up to 50 machines per feed).",
+        "data": {
+          "machines": "Machines (leave blank for entire scope)"
+        }
+      }
+    },
+    "error": {
+      "invalid_api_key_format": "API key must start with sb_live_",
+      "invalid_auth": "Invalid or revoked Scorbit API key",
+      "cannot_connect": "Unable to reach api.scorbit.io",
+      "scope_too_large": "Key scope exceeds 50 machines; please select up to 50 specific machines",
+      "unknown": "Unexpected error validating Scorbit API key"
+    },
+    "abort": {
+      "already_configured": "This Scorbit API key is already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Scorbit High Score Options",
+        "description": "High scores stay saved on each machine until you press its Reset High Scores button. By default, player names/initials expire after 30 days per Scorbit's Developer Terms.",
+        "data": {
+          "retain_names_forever": "Keep player names indefinitely (override 30-day rolling expiration)"
+        }
+      }
+    }
+  }
+}
