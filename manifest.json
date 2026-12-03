@@ -1,0 +1,10 @@
+{
+  "domain": "scorbit",
+  "name": "Scorbit Real-Time Feed",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/scorbit-io/scorbit-feed",
+  "iot_class": "cloud_push",
+  "requirements": [],
+  "version": "0.1.0"
+}
