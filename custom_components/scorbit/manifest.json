@@ -1,6 +1,7 @@
 {
   "domain": "scorbit",
   "name": "Scorbit",
+  "categories": ["media_entertainment.gaming"],
   "codeowners": ["@nixon506e"],
   "config_flow": true,
   "documentation": "https://github.com/Nixon506E/ha-scorbit",
