@@ -364,36 +364,41 @@ class ScorbitDirectClient:
             previous_top = board[0] if board else None
             previous_top_score = int(previous_top["score"]) if previous_top else 0
     
+            session_snapshot = self._compact_session_snapshot(uuid)
+            
             for entry in scores:
                 if not isinstance(entry, dict):
                     continue
                 raw_score = entry.get("score")
                 if not isinstance(raw_score, (int, float)) or raw_score <= 0:
                     continue
-    
+            
+                pos_str = str(entry.get("position", 1))
                 player = entry.get("player")
                 if isinstance(player, dict):
                     p_name = (
                         player.get("display_name")
                         or player.get("username")
                         or player.get("initials")
-                        or f"Player {entry.get('position', 1)}"
+                        or f"Player {pos_str}"
                     )
                     initials = player.get("initials")
                     username = player.get("username")
                 else:
-                    p_name = f"Player {entry.get('position', 1)}"
+                    p_name = f"Player {pos_str}"
                     initials = None
                     username = None
-    
+            
                 board.append(
                     {
                         "score": int(raw_score),
                         "player_name": p_name,
+                        "player_position": pos_str,
                         "initials": initials,
                         "username": username,
                         "is_nfc_verified": bool(entry.get("is_nfc_verified", False)),
                         "achieved_at": machine.get("updated_at") or now_iso,
+                        "session": session_snapshot,
                     }
                 )
     
@@ -420,6 +425,42 @@ class ScorbitDirectClient:
                 )
         
         return changed
+
+    def _compact_session_snapshot(self, uuid: str) -> dict[str, Any] | None:
+        """Return a downsampled copy of session_history preserving all ball/mode transitions."""
+        raw = self.session_history.get(uuid)
+        if not isinstance(raw, dict):
+            return None
+        pts = raw.get("points") or []
+        if len(pts) < 2:
+            return None
+        
+        max_pts = 150
+        if len(pts) <= max_pts:
+            sampled = list(pts)
+        else:
+            must_keep: set[int] = {0, len(pts) - 1}
+            for idx in range(1, len(pts)):
+                if (
+                    pts[idx].get("ball") != pts[idx - 1].get("ball")
+                    or pts[idx].get("modes") != pts[idx - 1].get("modes")
+                ):
+                    must_keep.add(idx)
+        
+            remaining = max_pts - len(must_keep)
+            if remaining > 0:
+                step = (len(pts) - 1) / float(remaining + 1)
+                for i in range(1, remaining + 1):
+                    must_keep.add(round(i * step))
+        
+            sampled = [pts[idx] for idx in sorted(must_keep)]
+        
+        return {
+            "game_name": raw.get("game_name"),
+            "started_at": raw.get("started_at"),
+            "player_names": dict(raw.get("player_names") or {}),
+            "points": sampled,
+        }
 
     def start(self) -> None:
         self._stopped = False
