@@ -25,9 +25,13 @@ async def async_setup_entry(
     @callback
     def _sync_machines() -> None:
         new_entities: list[ButtonEntity] = []
-        for uuid, machine in client.machines.items():
+        all_uuids = set(client.machines.keys()) | set(client.high_scores.keys())
+        for uuid in all_uuids:
             if uuid not in tracked_uuids:
                 tracked_uuids.add(uuid)
+                machine = client.machines.get(uuid) or {
+                    "game_name": client.machine_names.get(uuid, uuid[:6])
+                }
                 new_entities.append(ScorbitResetHighScoresButton(client, uuid, machine))
         if new_entities:
             async_add_entities(new_entities)
@@ -60,6 +64,11 @@ class ScorbitResetHighScoresButton(ButtonEntity):
             model=game_name,
             via_device_id=client.service_device_id,
         )
+
+    @property
+    def available(self) -> bool:
+        """Persisted locally, so always remain available."""
+        return True
 
     async def async_press(self) -> None:
         """Clear saved high scores when pressed."""

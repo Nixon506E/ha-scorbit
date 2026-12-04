@@ -122,6 +122,7 @@ class ScorbitDirectClient:
         self.status: str = "idle"
         self.machines: dict[str, dict] = {}
         self.high_scores: dict[str, list[dict[str, Any]]] = {}
+        self.machine_names: dict[str, str] = {}
         self.service_device_id: str | None = None
         self._recorded_game_keys: dict[str, str] = {}
         self._store = Store[dict[str, Any]](
@@ -158,6 +159,7 @@ class ScorbitDirectClient:
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self.high_scores = stored.get("high_scores", {})
+            self.machine_names = stored.get("machine_names", {})
             self._recorded_game_keys = stored.get("recorded_game_keys", {})
             if self.apply_retention_policy():
                 await self.async_save_high_scores()
@@ -167,6 +169,7 @@ class ScorbitDirectClient:
         await self._store.async_save(
             {
                 "high_scores": self.high_scores,
+                "machine_names": self.machine_names,
                 "recorded_game_keys": self._recorded_game_keys,
             }
         )
@@ -675,8 +678,15 @@ class ScorbitDirectClient:
             )
     
         self.machines = new_machines
-        if self._record_completed_games(new_machines):
+        names_updated = False
+        for uuid, machine in new_machines.items():
+            g_name = machine.get("game_name")
+            if isinstance(g_name, str) and g_name and self.machine_names.get(uuid) != g_name:
+                self.machine_names[uuid] = g_name
+                names_updated = True
+        
+        if self._record_completed_games(new_machines) or names_updated:
             self.hass.async_create_task(self.async_save_high_scores())
-    
+        
         async_dispatcher_send(self.hass, self.update_signal)
         self.hass.bus.async_fire(EVENT_UPDATE, payload)

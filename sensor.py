@@ -29,9 +29,13 @@ async def async_setup_entry(
     @callback
     def _sync_machines() -> None:
         new_entities: list[SensorEntity] = []
-        for uuid, machine in client.machines.items():
+        all_uuids = set(client.machines.keys()) | set(client.high_scores.keys())
+        for uuid in all_uuids:
             if uuid not in tracked_uuids:
                 tracked_uuids.add(uuid)
+                machine = client.machines.get(uuid) or {
+                    "game_name": client.machine_names.get(uuid, uuid[:6])
+                }
                 new_entities.append(ScorbitMachineStateSensor(client, uuid, machine))
                 new_entities.append(ScorbitActiveBallSensor(client, uuid, machine))
                 new_entities.append(ScorbitActiveModesSensor(client, uuid, machine))
