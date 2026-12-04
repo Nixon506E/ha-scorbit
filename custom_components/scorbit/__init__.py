@@ -124,6 +124,7 @@ class ScorbitDirectClient:
         self.machines: dict[str, dict] = {}
         self.high_scores: dict[str, list[dict[str, Any]]] = {}
         self.machine_names: dict[str, str] = {}
+        self.session_history: dict[str, dict[str, Any]] = {}
         self.service_device_id: str | None = None
         self._recorded_game_keys: dict[str, str] = {}
         self._store = Store[dict[str, Any]](
@@ -223,6 +224,89 @@ class ScorbitDirectClient:
         self._recorded_game_keys.pop(machine_uuid, None)
         await self.async_save_high_scores()
         async_dispatcher_send(self.hass, self.update_signal)
+    
+    def _update_session_history(self, new_machines: dict[str, dict]) -> None:
+        """Record timestamped score, ball, and mode transitions for the current/last game."""
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        
+        for uuid, machine in new_machines.items():
+            prev_machine = self.machines.get(uuid, {})
+            was_playing = bool(
+                prev_machine.get("game_in_progress")
+                and not prev_machine.get("game_ended", False)
+            )
+            is_playing = bool(
+                machine.get("game_in_progress")
+                and not machine.get("game_ended", False)
+            )
+        
+            # Reset session history when a new game starts
+            if is_playing and not was_playing:
+                self.session_history[uuid] = {
+                    "game_name": machine.get("game_name"),
+                    "started_at": now_ms,
+                    "points": [],
+                }
+        
+            if not is_playing and not was_playing:
+                continue
+        
+            session = self.session_history.setdefault(
+                uuid,
+                {
+                    "game_name": machine.get("game_name"),
+                    "started_at": now_ms,
+                    "points": [],
+                },
+            )
+        
+            scores_map: dict[str, int] = {}
+            player_names: dict[str, str] = {}
+            active_ball = 0
+            active_modes: list[str] = []
+        
+            for entry in machine.get("scores", []):
+                if not isinstance(entry, dict):
+                    continue
+                pos = str(entry.get("position", 1))
+                scores_map[pos] = int(entry.get("score") or 0)
+                player = entry.get("player")
+                if isinstance(player, dict):
+                    player_names[pos] = (
+                        player.get("display_name")
+                        or player.get("username")
+                        or player.get("initials")
+                        or f"Player {pos}"
+                    )
+                else:
+                    player_names[pos] = f"Player {pos}"
+        
+                if entry.get("ball_in_progress"):
+                    active_ball = int(entry.get("ball") or 0)
+                    active_modes = list(entry.get("modes") or [])
+        
+            session["player_names"] = player_names
+            points: list[dict[str, Any]] = session["points"]
+            last = points[-1] if points else None
+        
+            # Only append if score, ball, or modes changed (or game just ended)
+            if (
+                last is None
+                or last["scores"] != scores_map
+                or last["ball"] != active_ball
+                or last["modes"] != active_modes
+                or not is_playing
+            ):
+                if len(points) >= 300:
+                    points.pop(1)
+                points.append(
+                    {
+                        "t": now_ms,
+                        "ball": active_ball,
+                        "modes": active_modes,
+                        "scores": scores_map,
+                    }
+              )
     
     def apply_retention_policy(self) -> bool:
         """Expire player names older than 30 days unless retain_names_forever is True."""
@@ -720,6 +804,7 @@ class ScorbitDirectClient:
                 },
             )
     
+        self._update_session_history(new_machines)
         self.machines = new_machines
         names_updated = False
         for uuid, machine in new_machines.items():

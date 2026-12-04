@@ -279,6 +279,7 @@ class ScorbitHighScoreSensor(ScorbitBaseEntity):
                 "forever" if self._client.retain_names_forever else "30_days_rolling"
             ),
             "top_scores": board,
+            "session_history": self._client.session_history.get(self._uuid, {}),
         }
 
 
