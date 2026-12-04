@@ -1,6 +1,6 @@
 # Scorbit for Home Assistant
 
-[![hacs_badge](img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
+[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/release/nixon506e/ha-scorbit.svg?style=for-the-badge)](https://github.com/nixon506e/ha-scorbit/releases)
 
 A standalone, zero-container Home Assistant custom integration that connects directly to the **Scorbit Real-Time Data Feed** (`@scorbit/feed` SSE transport) for instant pinball game state, live scores, active modes, high-score tracking, and automation events.
