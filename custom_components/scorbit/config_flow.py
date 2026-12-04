@@ -21,8 +21,11 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_API_KEY,
     CONF_MACHINES,
+    CONF_SAVE_SESSION_GRAPHS,
+    CONF_SESSION_CLEAR_MINUTES,
     CONF_RETAIN_NAMES_FOREVER,
     DEFAULT_BASE_URL,
+    DEFAULT_SESSION_CLEAR_MINUTES,
     DOMAIN,
     PATH_LIST_MACHINES,
 )
@@ -199,10 +202,27 @@ class ScorbitOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 
-        current = self.config_entry.options.get(CONF_RETAIN_NAMES_FOREVER, False)
         schema = vol.Schema(
             {
-                vol.Optional(CONF_RETAIN_NAMES_FOREVER, default=current): bool,
+                vol.Optional(
+                    CONF_RETAIN_NAMES_FOREVER,
+                    default=self._config_entry.options.get(
+                        CONF_RETAIN_NAMES_FOREVER, False
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_SAVE_SESSION_GRAPHS,
+                    default=self._config_entry.options.get(
+                        CONF_SAVE_SESSION_GRAPHS, True
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_SESSION_CLEAR_MINUTES,
+                    default=self._config_entry.options.get(
+                        CONF_SESSION_CLEAR_MINUTES,
+                        DEFAULT_SESSION_CLEAR_MINUTES,
+                    ),
+                ): vol.All(vol.Coerce(int), vol.Range(min=0, max=1440)),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

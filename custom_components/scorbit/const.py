@@ -4,6 +4,9 @@ DOMAIN = "scorbit"
 CONF_API_KEY = "api_key"
 CONF_MACHINES = "machines"
 CONF_BASE_URL = "base_url"
+DEFAULT_SESSION_CLEAR_MINUTES = 0
+CONF_SESSION_CLEAR_MINUTES = "session_clear_minutes"
+CONF_SAVE_SESSION_GRAPHS = "save_session_graphs"
 CONF_RETAIN_NAMES_FOREVER = "retain_names_forever"
 
 DEFAULT_BASE_URL = "https://api.scorbit.io"

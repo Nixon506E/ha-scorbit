@@ -31,9 +31,11 @@
     "step": {
       "init": {
         "title": "Scorbit High Score Options",
-        "description": "High scores stay saved on each machine until you press its Reset High Scores button. By default, player names/initials expire after 30 days per Scorbit's Developer Terms.",
+        "description": "Scorbit's Developer Terms restrict storing player names, initials, and detailed session data past 30 days.",
         "data": {
-          "retain_names_forever": "Keep player names indefinitely (override 30-day rolling expiration)"
+          "retain_names_forever": "Retain player names and initials past 30 days (override standard policy)",
+          "save_session_graphs": "Save ball-by-ball session graphs",
+          "session_clear_minutes": "Auto-clear last game graph after (minutes, 0 = never)"
         }
       }
     }

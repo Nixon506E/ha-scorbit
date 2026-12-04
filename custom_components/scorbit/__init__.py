@@ -14,14 +14,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from .const import (
     CONF_API_KEY,
     CONF_BASE_URL,
     CONF_MACHINES,
+    CONF_SESSION_CLEAR_MINUTES,
     CONF_RETAIN_NAMES_FOREVER,
     DEFAULT_BASE_URL,
+    DEFAULT_SESSION_CLEAR_MINUTES,
     DOMAIN,
     ERROR_RECOVERY_INTERVAL,
     EVENT_MACHINES,
@@ -125,6 +128,7 @@ class ScorbitDirectClient:
         self.high_scores: dict[str, list[dict[str, Any]]] = {}
         self.machine_names: dict[str, str] = {}
         self.session_history: dict[str, dict[str, Any]] = {}
+        self._session_clear_unsubs: dict[str, Any] = {}
         self.service_device_id: str | None = None
         self._recorded_game_keys: dict[str, str] = {}
         self._store = Store[dict[str, Any]](
@@ -147,6 +151,15 @@ class ScorbitDirectClient:
     @property
     def retain_names_forever(self) -> bool:
         return bool(self.entry.options.get(CONF_RETAIN_NAMES_FOREVER, False))
+    
+    @property
+    def session_clear_seconds(self) -> int:
+        minutes = int(
+            self.entry.options.get(
+                CONF_SESSION_CLEAR_MINUTES, DEFAULT_SESSION_CLEAR_MINUTES
+            )
+        )
+        return max(0, minutes) * 60
     
     @property
     def status_signal(self) -> str:
@@ -242,6 +255,7 @@ class ScorbitDirectClient:
         
             # Reset session history when a new game starts
             if is_playing and not was_playing:
+                self._cancel_session_clear(uuid)
                 self.session_history[uuid] = {
                     "game_name": machine.get("game_name"),
                     "started_at": now_ms,
@@ -307,6 +321,9 @@ class ScorbitDirectClient:
                         "scores": scores_map,
                     }
               )
+          
+            if was_playing and not is_playing:
+                self._schedule_session_clear(uuid)
     
     def apply_retention_policy(self) -> bool:
         """Expire player names older than 30 days unless retain_names_forever is True."""
@@ -315,11 +332,9 @@ class ScorbitDirectClient:
     
         cutoff = datetime.now(timezone.utc) - timedelta(days=RETENTION_DAYS)
         changed = False
-    
+        
         for entries in self.high_scores.values():
             for item in entries:
-                if not item.get("player_name") and not item.get("initials"):
-                    continue
                 achieved_str = item.get("achieved_at")
                 if not achieved_str:
                     continue
@@ -328,10 +343,13 @@ class ScorbitDirectClient:
                         achieved_str.replace("Z", "+00:00")
                     )
                     if achieved_dt < cutoff:
-                        item["player_name"] = "Player"
-                        item["initials"] = None
-                        item["username"] = None
-                        changed = True
+                        if item.get("player_name") != "Player" or item.get("initials"):
+                            item["player_name"] = "Player"
+                            item["initials"] = None
+                            item["username"] = None
+                            changed = True
+                        if item.pop("session", None) is not None:
+                            changed = True
                 except ValueError:
                     continue
     
@@ -462,6 +480,27 @@ class ScorbitDirectClient:
             "points": sampled,
         }
 
+    def _cancel_session_clear(self, uuid: str) -> None:
+         unsub = self._session_clear_unsubs.pop(uuid, None)
+         if unsub:
+             unsub()
+    
+    def _schedule_session_clear(self, uuid: str) -> None:
+        self._cancel_session_clear(uuid)
+        delay = self.session_clear_seconds
+        if delay <= 0:
+            return
+        
+        @callback
+        def _clear_now(_now) -> None:
+            self._session_clear_unsubs.pop(uuid, None)
+            if self.session_history.pop(uuid, None) is not None:
+                async_dispatcher_send(self.hass, self.update_signal)
+        
+        self._session_clear_unsubs[uuid] = async_call_later(
+            self.hass, delay, _clear_now
+        )
+
     def start(self) -> None:
         self._stopped = False
         self._consecutive_failures = 0
@@ -470,15 +509,19 @@ class ScorbitDirectClient:
         )
     
     async def stop(self) -> None:
-        """Disconnect SSE, cancel heartbeat, and delete the feed on Scorbit."""
+        """Disconnect SSE, cancel heartbeat and timers, and delete the feed on Scorbit."""
         self._stopped = True
         self._set_status("stopped")
-    
+        
+        for unsub in self._session_clear_unsubs.values():
+            unsub()
+        self._session_clear_unsubs.clear()
+        
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
         if self._stream_task and not self._stream_task.done():
             self._stream_task.cancel()
-    
+        
         if self._feed_id and self._feed_token:
             session = async_get_clientsession(self.hass)
             url = f"{self._base_url}{PATH_DELETE_FEED.format(feed_id=self._feed_id)}"
@@ -493,7 +536,7 @@ class ScorbitDirectClient:
                     )
             except Exception as err:
                 _LOGGER.debug("Failed to delete Scorbit feed on exit: %s", err)
-    
+        
         self._feed_id = None
         self._feed_token = None
         self._endpoint = None

@@ -3,7 +3,7 @@
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/release/nixon506e/ha-scorbit.svg?style=for-the-badge)](https://github.com/nixon506e/ha-scorbit/releases)
 
-A standalone, zero-container Home Assistant custom integration that connects directly to the **Scorbit Real-Time Data Feed** (`@scorbit/feed` SSE transport) for instant pinball game state, live scores, active modes, high-score tracking, and automation events.
+A Home Assistant custom integration that connects directly to the **Scorbit Real-Time Data Feed API** using Server-Sent Events (SSE)—giving you live pinball machine status, active ball and mode telemetry, player avatars and scores, persisted Top 5 high score leaderboards, and ball-by-ball session graphs without requiring external bridges or webhooks.
 
 *Powered by Scorbit.*
 
@@ -14,11 +14,11 @@ A standalone, zero-container Home Assistant custom integration that connects dir
 - **Pure Python & Zero Sidecars:** Connects directly to `https://api.scorbit.io` and Scorbit's Centrifugo SSE stream using Home Assistant's native `aiohttp` session—no Docker sidecar or Node.js runtime required.
 - **UI Config Flow & Machine Discovery:** Enter your `sb_live_` API key in the Home Assistant UI to automatically discover and select machines (or follow an entire venue scope).
 - **Per-Machine Devices & Entities:**
-  - **Status:** `playing` or `idle` (stays online through brief reconnects; marks `Unavailable` if the feed stops or enters an error state).
-  - **Current Ball:** Active ball number in play (`Unavailable` when idle).
-  - **Active Modes:** Live game modes such as `MB:Multiball` (`Unavailable` when idle).
-  - **Player 1–4 Score:** Live score in `pts` with player display name, initials, username, and Scorbit avatar (`entity_picture`). Automatically updates the sensor's display name to the registered player's name and marks inactive player slots `Unavailable`.
-  - **High Score & Reset Button:** Tracks the top 5 completed scores locally per machine until you press **Reset High Scores**. Defaults to a 30-day rolling expiration on player names (configurable in **Configure**).
+  - **Status:** `playing` or `idle`.
+  - **Current Ball:** Active ball number in play.
+  - **Active Modes:** Live game modes such as `MB:Multiball`.
+  - **Player 1–4 Score:** Live score in `pts` with player display name, initials, username, and avatar.
+  - **High Scores & Session Graphs:** Records completed games locally, fires a `scorbit_new_high_score` event when a new #1 Grand Champion score is set, and captures ball-by-ball score and mode graphs.
   - **Feed Connection Switch:** Connect or disconnect the live feed on demand (ideal for smart-plug power automations).
 - **Real-Time Home Assistant Events:** Fires `scorbit_update`, `scorbit_machines`, and `scorbit_new_high_score` immediately on the Home Assistant event bus.
 - **Automatic Outage Recovery:** Enters an `error` state after consecutive connection failures and probes every 5 minutes to reconnect automatically when internet access returns.
@@ -55,6 +55,38 @@ A standalone, zero-container Home Assistant custom integration that connects dir
 2. Search for **Scorbit**.
 3. Paste your `sb_live_...` API key and click **Submit**.
 4. Select specific machines from the dropdown, or leave it blank to track your key's entire scope.
+
+### Options (**Settings → Devices & Services → Scorbit → Configure**)
+* **Retain player names and initials past 30 days:** Off by default to comply with Scorbit's Developer Terms 30-day data retention policy.
+* **Save ball-by-ball session graphs on Top 5 high scores:** On by default; stores a compact timeline of ball transitions and active modes on each Top 5 entry so you can inspect past high-score games on your dashboard.
+* **Auto-clear last game graph after (minutes, 0 = never):** Clears the most recent game's in-memory session graph after the specified delay (Defaults to `0`, which keeps it available until the next game starts).
+
+---
+
+## Entities & Events
+
+### Feed Service Device (`<Scope Name> Feed`)
+
+| Entity | Category | Description |
+| :--- | :--- | :--- |
+| `switch.<scope>_feed` | Configuration | Connects or disconnects the live Scorbit SSE feed. |
+| `sensor.<scope>_feed_status` | Diagnostic | Shows feed state (`live`, `connecting`, `reconnecting`, `error`, `stopped`). |
+
+### Per-Machine Devices (`<Game Name> (<UUID>)`)
+
+| Entity | Description |
+| :--- | :--- |
+| `sensor.<machine>_status` | `playing` or `idle` (includes `active_player`, `game_name`, `machine_uuid`, and `feed_status`). |
+| `sensor.<machine>_current_ball` | Active ball number. |
+| `sensor.<machine>_active_modes` | Comma-separated active modes on the ball in progress. |
+| `sensor.<machine>_player_1` – `4` | Live score for each active player slot, dynamically named with the player's Scorbit display name and avatar. |
+| `sensor.<machine>_high_score` | Persisted #1 Grand Champion score with `top_scores` (Top 5) and `session_history` attributes. |
+| `button.<machine>_reset_high_scores` | Clears the locally persisted Top 5 high scores for that machine. |
+
+### Events
+* `scorbit_new_high_score`: Fired whenever a completed game beats the #1 score on a machine (`machine_uuid`, `game_name`, `score`, `previous_score`, `player_name`, `initials`, `is_nfc_verified`).
+* `scorbit_feed_update`: Fired on every incoming feed publication.
+* `scorbit_feed_machines`: Fired when machines are added to or removed from the feed scope.
 
 ---
 
