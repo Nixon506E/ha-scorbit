@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
@@ -24,10 +25,10 @@ from .const import (
     DOMAIN,
     ERROR_RECOVERY_INTERVAL,
     EVENT_MACHINES,
-    EVENT_UPDATE,
     EVENT_NEW_HIGH_SCORE,
-    MAX_HIGH_SCORES,
+    EVENT_UPDATE,
     MAX_CONSECUTIVE_FAILURES,
+    MAX_HIGH_SCORES,
     PATH_CREATE_FEED,
     PATH_DELETE_FEED,
     PATH_HEARTBEAT,
@@ -38,7 +39,7 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON, Platform.SWITCH]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -55,8 +56,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await client.async_load_high_scores()
     hass.data[DOMAIN][entry.entry_id] = client
     
+    device_registry = dr.async_get(hass)
+    service_device = device_registry.async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, f"feed_{entry.entry_id}")},
+        name=entry.title,
+        manufacturer="Scorbit",
+        model="Real-Time Data Feed",
+        entry_type=dr.DeviceEntryType.SERVICE,
+    )
+    client.service_device_id = service_device.id
+    
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    client.start()
     
     async def _on_options_updated(hass: HomeAssistant, updated_entry: ConfigEntry) -> None:
         client.apply_retention_policy()
@@ -81,11 +92,18 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if client:
         await client.stop()
     return unload_ok
+    
+    
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Allow manual deletion of stale Scorbit devices from the UI."""
+    return True
 
 
 class ScorbitDirectClient:
     """Direct Python client for the Scorbit Real-Time Data Feed (SSE transport)."""
-
+    
     def __init__(
         self,
         hass: HomeAssistant,
@@ -100,15 +118,16 @@ class ScorbitDirectClient:
         self._api_key = api_key
         self._requested_machines = machines
         self._base_url = base_url
-        
+    
         self.status: str = "idle"
         self.machines: dict[str, dict] = {}
         self.high_scores: dict[str, list[dict[str, Any]]] = {}
+        self.service_device_id: str | None = None
         self._recorded_game_keys: dict[str, str] = {}
         self._store = Store[dict[str, Any]](
             hass, STORAGE_VERSION, f"{STORAGE_KEY}_{self.entry_id}"
         )
-        
+    
         self._feed_id: str | None = None
         self._feed_token: str | None = None
         self._connection_token: str | None = None
@@ -116,16 +135,16 @@ class ScorbitDirectClient:
         self._channel: str | None = None
         self._endpoint: str | None = None
         self._heartbeat_interval: float = 30.0
-        
+    
         self._stream_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
         self._consecutive_failures: int = 0
         self._stopped = False
-
+    
     @property
     def retain_names_forever(self) -> bool:
         return bool(self.entry.options.get(CONF_RETAIN_NAMES_FOREVER, False))
-
+    
     @property
     def status_signal(self) -> str:
         return f"{DOMAIN}_{self.entry_id}_status"
@@ -133,7 +152,7 @@ class ScorbitDirectClient:
     @property
     def update_signal(self) -> str:
         return f"{DOMAIN}_{self.entry_id}_state_updated"
-
+    
     async def async_load_high_scores(self) -> None:
         """Load persisted high scores from Home Assistant storage."""
         stored = await self._store.async_load()
@@ -192,16 +211,15 @@ class ScorbitDirectClient:
         """Check for finished games (game_ended=True), update high scores, and fire new #1 event."""
         changed = self.apply_retention_policy()
         now_iso = datetime.now(timezone.utc).isoformat()
-        
+    
         for uuid, machine in machines.items():
             if not machine.get("game_ended"):
                 continue
-        
+    
             scores = machine.get("scores") or []
             if not scores:
                 continue
-        
-            # Deduplicate identical game_ended updates using updated_at + score tuple
+    
             score_sig = tuple(
                 (s.get("position"), s.get("score"))
                 for s in scores
@@ -210,19 +228,19 @@ class ScorbitDirectClient:
             game_key = f"{machine.get('updated_at', '')}:{score_sig}"
             if self._recorded_game_keys.get(uuid) == game_key:
                 continue
-        
+    
             self._recorded_game_keys[uuid] = game_key
             board = list(self.high_scores.get(uuid, []))
             previous_top = board[0] if board else None
             previous_top_score = int(previous_top["score"]) if previous_top else 0
-        
+    
             for entry in scores:
                 if not isinstance(entry, dict):
                     continue
                 raw_score = entry.get("score")
                 if not isinstance(raw_score, (int, float)) or raw_score <= 0:
                     continue
-        
+    
                 player = entry.get("player")
                 if isinstance(player, dict):
                     p_name = (
@@ -237,7 +255,7 @@ class ScorbitDirectClient:
                     p_name = f"Player {entry.get('position', 1)}"
                     initials = None
                     username = None
-        
+    
                 board.append(
                     {
                         "score": int(raw_score),
@@ -248,7 +266,7 @@ class ScorbitDirectClient:
                         "achieved_at": machine.get("updated_at") or now_iso,
                     }
                 )
-        
+    
             board.sort(key=lambda x: x["score"], reverse=True)
             self.high_scores[uuid] = board[:MAX_HIGH_SCORES]
             changed = True
@@ -279,17 +297,17 @@ class ScorbitDirectClient:
         self._stream_task = self.hass.async_create_background_task(
             self._run_lifecycle(), f"scorbit_feed_{self.entry_id}"
         )
-
+    
     async def stop(self) -> None:
         """Disconnect SSE, cancel heartbeat, and delete the feed on Scorbit."""
         self._stopped = True
         self._set_status("stopped")
-        
-        if self._heartbeat_task:
+    
+        if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
-        if self._stream_task:
+        if self._stream_task and not self._stream_task.done():
             self._stream_task.cancel()
-        
+    
         if self._feed_id and self._feed_token:
             session = async_get_clientsession(self.hass)
             url = f"{self._base_url}{PATH_DELETE_FEED.format(feed_id=self._feed_id)}"
@@ -304,17 +322,22 @@ class ScorbitDirectClient:
                     )
             except Exception as err:
                 _LOGGER.debug("Failed to delete Scorbit feed on exit: %s", err)
-
+    
+        self._feed_id = None
+        self._feed_token = None
+        self._endpoint = None
+        self._connection_token = None
+    
     def _set_status(self, new_status: str) -> None:
         if self.status != new_status:
             self.status = new_status
             async_dispatcher_send(self.hass, self.status_signal)
-
+    
     async def _create_feed(self) -> bool:
         """Create a feed using the sb_live_ API key with SSE transport."""
         session = async_get_clientsession(self.hass)
         url = f"{self._base_url}{PATH_CREATE_FEED}"
-        body: dict = {"transport": "sse"}
+        body: dict[str, Any] = {"transport": "sse"}
         if self._requested_machines:
             body["machines"] = self._requested_machines
     
@@ -335,13 +358,8 @@ class ScorbitDirectClient:
     
             if not self._endpoint or not self._connection_token:
                 _LOGGER.error(
-                    "Scorbit createFeed response missing endpoint/token. Keys present: %s (nested keys: %s)",
+                    "Scorbit createFeed response missing endpoint/token. Keys present: %s",
                     list(data.keys()),
-                    {
-                        k: list(v.keys())
-                        for k, v in data.items()
-                        if isinstance(v, dict)
-                    },
                 )
                 return False
     
@@ -350,35 +368,37 @@ class ScorbitDirectClient:
     def _apply_token_payload(self, data: dict) -> None:
         """Extract Centrifugo tokens, channel, endpoint, and heartbeat interval."""
         sources = [data] + [v for v in data.values() if isinstance(v, dict)]
-        
+    
         for src in sources:
             for key in ("connection_token", "client_token", "token", "jwt"):
                 if isinstance(src.get(key), str) and src[key]:
                     self._connection_token = src[key]
                     break
-        
+    
             for key in ("subscription_token", "sub_token", "channel_token"):
                 if isinstance(src.get(key), str) and src[key]:
                     self._subscription_token = src[key]
                     break
-        
+    
             if isinstance(src.get("channel"), str) and src["channel"]:
                 self._channel = src["channel"]
-        
+    
             for key in ("sse_endpoint", "endpoint", "sse_url", "stream_url", "url"):
                 val = src.get(key)
-                if isinstance(val, str) and val.startswith(("http://", "https://", "ws://", "wss://")):
+                if isinstance(val, str) and val.startswith(
+                    ("http://", "https://", "ws://", "wss://")
+                ):
                     self._endpoint = val
                     break
-        
+    
             if "heartbeat_interval" in src and src["heartbeat_interval"] is not None:
                 self._heartbeat_interval = float(src["heartbeat_interval"])
-
+    
     async def _heartbeat_loop(self) -> None:
         """Refresh feed tokens at the server-dictated heartbeat_interval."""
         session = async_get_clientsession(self.hass)
         consecutive_hb_failures = 0
-        
+    
         while not self._stopped and self._feed_id and self._feed_token:
             await asyncio.sleep(self._heartbeat_interval)
             url = f"{self._base_url}{PATH_HEARTBEAT.format(feed_id=self._feed_id)}"
@@ -414,7 +434,7 @@ class ScorbitDirectClient:
                         if self._stream_task:
                             self._stream_task.cancel()
                         continue
-        
+    
                     consecutive_hb_failures += 1
                     _LOGGER.warning(
                         "Scorbit heartbeat failed with HTTP %s (%d/%d)",
@@ -432,7 +452,7 @@ class ScorbitDirectClient:
                     consecutive_hb_failures,
                     MAX_CONSECUTIVE_FAILURES,
                 )
-        
+    
             if consecutive_hb_failures >= MAX_CONSECUTIVE_FAILURES:
                 _LOGGER.error(
                     "Scorbit heartbeat failed %d consecutive times; entering error state",
@@ -442,12 +462,12 @@ class ScorbitDirectClient:
                 if self._stream_task:
                     self._stream_task.cancel()
                 return
-
-    async def _wait_for_connection_recovery(self) -> bool:
+    
+    async def _wait_for_internet_recovery(self) -> bool:
         """Poll Scorbit's lightweight machines endpoint every 60s until reachable again."""
         session = async_get_clientsession(self.hass)
         url = f"{self._base_url}{PATH_LIST_MACHINES}"
-        
+    
         while not self._stopped:
             await asyncio.sleep(ERROR_RECOVERY_INTERVAL)
             if self._stopped:
@@ -463,7 +483,6 @@ class ScorbitDirectClient:
                             "Scorbit API is reachable again; recovering from error state"
                         )
                         self._consecutive_failures = 0
-                        # Force a fresh feed creation in case the old feed expired during outage
                         self._feed_id = None
                         self._feed_token = None
                         return True
@@ -475,7 +494,6 @@ class ScorbitDirectClient:
             except asyncio.CancelledError:
                 return False
             except Exception:
-                # Still offline; wait another ERROR_RECOVERY_INTERVAL
                 continue
         return False
 
@@ -483,7 +501,7 @@ class ScorbitDirectClient:
         """Main connection loop with bounded retries and automatic outage recovery."""
         backoff = 1.0
         self._consecutive_failures = 0
-        
+    
         while not self._stopped:
             if self._consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                 _LOGGER.error(
@@ -493,12 +511,12 @@ class ScorbitDirectClient:
                 self._set_status("error")
                 if self._heartbeat_task and not self._heartbeat_task.done():
                     self._heartbeat_task.cancel()
-                if not await self._wait_for_connection_recovery():
+                if not await self._wait_for_internet_recovery():
                     break
                 backoff = 1.0
-        
+    
             self._set_status("connecting" if not self._feed_id else "reconnecting")
-        
+    
             if not self._feed_id:
                 created = await self._create_feed()
                 if not created:
@@ -513,16 +531,15 @@ class ScorbitDirectClient:
                     await asyncio.sleep(min(30.0, backoff + random.uniform(0, 1)))
                     backoff = min(30.0, backoff * 2)
                     continue
-        
+    
                 if self._heartbeat_task and not self._heartbeat_task.done():
                     self._heartbeat_task.cancel()
                 self._heartbeat_task = self.hass.async_create_background_task(
                     self._heartbeat_loop(), f"scorbit_heartbeat_{self.entry_id}"
                 )
-        
+    
             try:
                 await self._consume_centrifugo_sse()
-                # Stream closed cleanly without error; count toward retries
                 self._consecutive_failures += 1
                 await asyncio.sleep(min(30.0, backoff + random.uniform(0, 1)))
                 backoff = min(30.0, backoff * 2)
@@ -533,10 +550,8 @@ class ScorbitDirectClient:
                 if task is not None:
                     task.uncancel()
                 if self.status == "error":
-                    # Triggered by _heartbeat_loop hitting max failures; enter recovery loop
                     self._consecutive_failures = MAX_CONSECUTIVE_FAILURES
                     continue
-                # Intentional reconnect from successful heartbeat token refresh
                 self._consecutive_failures = 0
                 backoff = 1.0
                 continue
@@ -553,66 +568,45 @@ class ScorbitDirectClient:
                     continue
                 await asyncio.sleep(min(30.0, backoff + random.uniform(0, 1)))
                 backoff = min(30.0, backoff * 2)
-
+    
     async def _consume_centrifugo_sse(self) -> None:
-        """Connect to Centrifugo's unidirectional SSE endpoint."""
+        """Connect to Centrifugo's unidirectional POST SSE endpoint."""
         if not self._endpoint or not self._connection_token:
             raise RuntimeError("Missing Centrifugo endpoint or token")
-        
+    
         session = async_get_clientsession(self.hass)
-        connect_cmd: dict = {"token": self._connection_token}
+        connect_cmd: dict[str, Any] = {"token": self._connection_token}
         if self._channel:
-            sub: dict = {}
+            sub: dict[str, Any] = {}
             if self._subscription_token:
                 sub["token"] = self._subscription_token
             connect_cmd["subs"] = {self._channel: sub}
-        
+    
         async with session.post(
             self._endpoint,
             json=connect_cmd,
             headers={"Accept": "text/event-stream"},
             timeout=None,
         ) as resp:
-            content_type = resp.headers.get("Content-Type", "")
-            _LOGGER.info(
-                "Scorbit SSE response: status=%s content-type=%s endpoint=%s",
-                resp.status,
-                content_type,
-                self._endpoint,
-            )
-            if resp.status != 200:
-                err_body = await resp.text()
-                _LOGGER.error("Scorbit SSE error body: %s", err_body[:500])
-                resp.raise_for_status()
-        
+            resp.raise_for_status()
             self._set_status("live")
-        
+            _LOGGER.info("Scorbit SSE stream is live for feed %s", self._feed_id)
+    
             buffer = b""
-            received_any = False
             async for chunk in resp.content.iter_any():
-                received_any = True
                 buffer += chunk
                 while b"\n" in buffer:
                     raw_line, buffer = buffer.split(b"\n", 1)
                     line = raw_line.decode("utf-8", errors="replace").strip()
-                    if not line:
+                    if not line or not line.startswith("data:"):
                         continue
-                    if not line.startswith("data:"):
-                        _LOGGER.info("Scorbit SSE raw line: %s", line[:300])
-                        continue
-        
+    
                     data_str = line[5:].strip()
                     if data_str == "{}":
                         continue
-        
-                    _LOGGER.info("Scorbit SSE raw frame: %s", data_str[:500])
+    
                     self._handle_centrifugo_frame(data_str)
-        
-            if not received_any:
-                _LOGGER.warning("Scorbit SSE closed immediately with 0 bytes")
-            elif buffer:
-                _LOGGER.info("Scorbit SSE trailing buffer: %s", buffer.decode("utf-8", errors="replace")[:500])
-
+    
     @callback
     def _handle_centrifugo_frame(self, raw_json: str) -> None:
         try:
@@ -623,9 +617,7 @@ class ScorbitDirectClient:
         if not isinstance(msg, dict):
             return
     
-        # Any valid frame from Centrifugo confirms the stream is healthy
         self._consecutive_failures = 0
-    
         publications: list[dict] = []
     
         connect_obj = msg.get("connect")
@@ -655,7 +647,11 @@ class ScorbitDirectClient:
     
     @callback
     def _process_feed_publication(self, pub_data: dict) -> None:
-        payload = pub_data.get("payload") if isinstance(pub_data.get("payload"), dict) else pub_data
+        payload = (
+            pub_data.get("payload")
+            if isinstance(pub_data.get("payload"), dict)
+            else pub_data
+        )
         machines_list = payload.get("machines")
         if not isinstance(machines_list, list):
             return
@@ -681,6 +677,6 @@ class ScorbitDirectClient:
         self.machines = new_machines
         if self._record_completed_games(new_machines):
             self.hass.async_create_task(self.async_save_high_scores())
-        
+    
         async_dispatcher_send(self.hass, self.update_signal)
         self.hass.bus.async_fire(EVENT_UPDATE, payload)

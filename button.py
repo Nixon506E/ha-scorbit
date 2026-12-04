@@ -58,6 +58,7 @@ class ScorbitResetHighScoresButton(ButtonEntity):
             name=f"{game_name} ({uuid[:6]})",
             manufacturer="Scorbit",
             model=game_name,
+            via_device_id=client.service_device_id,
         )
 
     async def async_press(self) -> None:
