@@ -1,6 +1,5 @@
 # Ignore proprietary Scorbit brand assets (download from Scorbit Console)
-/brand/*
-!/brand/README.md
+/custom_components/scorbit/brand/*
 
 # Standard Python / Home Assistant ignores
 __pycache__/

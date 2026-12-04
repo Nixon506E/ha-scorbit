@@ -60,12 +60,22 @@ A standalone, zero-container Home Assistant custom integration that connects dir
 
 ## Branding & Attribution Requirements
 
-Per the [Scorbit Developer Terms](https://scorbit.io/developer-terms-of-use/), any screen, dashboard, or stream displaying Scorbit Feed Data must:
-- Visibly display **"Scorbit"** or **"Powered by Scorbit"** alongside the official unmodified Scorbit logo.
-- Not alter the logo or imply Scorbit sponsorship/endorsement.
+Scorbit's official logo and icon files are proprietary trademarks (`© 2026 Spinner Systems, Inc., all rights reserved`) and are excluded from this repository under Scorbit's Developer Terms of Use.
 
-Because Scorbit's logo assets are proprietary trademarks (`© 2026 Spinner Systems, Inc.`), they are not bundled in this repository. Download the official brand kit from **Scorbit Console → Account settings → Developer → Media and branding** and place the unmodified files in:
-- `/config/custom_components/scorbit/brand/icon.png` (256×256) and `logo.png` (for the Devices & Services UI)
+To display the official Scorbit icon and logo inside Home Assistant (**Settings → Devices & Services**):
+
+1. Open the **Scorbit Console** (`https://console.scorbit.io`).
+2. Under **Account settings → Developer → Media and branding**, download the official brand kit.
+3. Place the unmodified files into this directory (`/config/custom_components/scorbit/brand/`):
+   - `icon.png` (256×256 px, 1:1 square)
+   - `logo.png` (256 px minimum height, unmodified horizontal lockup)
+   - `icon@2x.png` (512×512 px, 1:1 square)
+   - `logo@2x.png` (512 px minimum height, unmodified horizontal lockup)
+   - `dark_icon.png` (256×256 px, 1:1 square)
+   - `dark_logo.png` (256 px minimum height, unmodified horizontal lockup)
+   - `dark_icon@2x.png` (512×512 px, 1:1 square)
+   - `dark_logo@2x.png` (512 px minimum height, unmodified horizontal lockup)
+4. Restart Home Assistant.
 
 ---
 
