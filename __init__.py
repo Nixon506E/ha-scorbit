@@ -60,7 +60,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     service_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, f"feed_{entry.entry_id}")},
-        name=entry.title,
+        name=f"{entry.title} Feed",
         manufacturer="Scorbit",
         model="Real-Time Data Feed",
         entry_type=dr.DeviceEntryType.SERVICE,

@@ -37,7 +37,7 @@ class ScorbitFeedSwitch(RestoreEntity, SwitchEntity):
         self._attr_unique_id = f"scorbit_{client.entry_id}_feed_switch"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"feed_{client.entry_id}")},
-            name=client.entry.title,
+            name=f"{client.entry.title} Feed",
             manufacturer="Scorbit",
             model="Real-Time Data Feed",
             entry_type=DeviceEntryType.SERVICE,
