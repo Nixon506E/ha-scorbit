@@ -45,12 +45,12 @@ class ScorbitFeedSwitch(RestoreEntity, SwitchEntity):
 
     @property
     def is_on(self) -> bool:
-        return self._client.status not in ("stopped", "ended")
-
+        return self._client.status not in ("idle", "stopped", "ended")
+    
     async def async_turn_on(self, **kwargs) -> None:
         if not self.is_on:
             self._client.start()
-
+    
     async def async_turn_off(self, **kwargs) -> None:
         if self.is_on:
             await self._client.stop()
