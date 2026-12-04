@@ -1,3 +1,4 @@
+"""Config flow for Scorbit integration."""
 from __future__ import annotations
 
 import logging
@@ -7,6 +8,7 @@ import aiohttp
 import voluptuous as vol
 
 from homeassistant import config_entries
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
@@ -18,7 +20,6 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_API_KEY,
-    CONF_BASE_URL,
     CONF_MACHINES,
     CONF_RETAIN_NAMES_FOREVER,
     DEFAULT_BASE_URL,
@@ -30,15 +31,22 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Scorbit Real-Time Feed."""
+    """Handle a config flow for Scorbit."""
 
     VERSION = 1
 
     def __init__(self) -> None:
         self._api_key: str = ""
-        self._base_url: str = DEFAULT_BASE_URL
         self._discovered_machines: list[dict[str, Any]] = []
         self._scope_type: str = "unknown"
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> ScorbitOptionsFlow:
+        """Return the options flow handler."""
+        return ScorbitOptionsFlow()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -48,7 +56,6 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             api_key = user_input[CONF_API_KEY].strip()
-            base_url = user_input.get(CONF_BASE_URL, DEFAULT_BASE_URL).strip().rstrip("/")
 
             if not api_key.startswith("sb_live_"):
                 errors["base"] = "invalid_api_key_format"
@@ -57,7 +64,7 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
 
                 session = async_get_clientsession(self.hass)
-                url = f"{base_url}{PATH_LIST_MACHINES}"
+                url = f"{DEFAULT_BASE_URL}{PATH_LIST_MACHINES}"
                 try:
                     async with session.get(
                         url,
@@ -74,7 +81,6 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         else:
                             data = await resp.json()
                             self._api_key = api_key
-                            self._base_url = base_url
                             self._scope_type = data.get("scope_type", "scope")
                             self._discovered_machines = data.get("machines", [])
                             return await self.async_step_machines()
@@ -87,7 +93,6 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         schema = vol.Schema(
             {
                 vol.Required(CONF_API_KEY): str,
-                vol.Optional(CONF_BASE_URL, default=DEFAULT_BASE_URL): str,
             }
         )
 
@@ -97,12 +102,44 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    def _build_entry_title(self, selected_uuids: list[str]) -> str:
+        """Build a human-friendly integration/device title from the key scope."""
+        active_machines = (
+            [m for m in self._discovered_machines if m.get("uuid") in selected_uuids]
+            if selected_uuids
+            else self._discovered_machines
+        )
+    
+        # 1. Single machine (either machine-scoped key or 1 machine selected)
+        if len(active_machines) == 1:
+            game = active_machines[0].get("game_name")
+            if game:
+                return game
+    
+        # 2. Venue-scoped key or all active machines belong to a single venue
+        venue_names = sorted(
+            {
+                (m.get("venue") or {}).get("name")
+                for m in active_machines
+                if isinstance(m.get("venue"), dict) and (m.get("venue") or {}).get("name")
+            }
+        )
+        if len(venue_names) == 1:
+            return venue_names[0]
+        if len(venue_names) > 1:
+            return f"{venue_names[0]} (+{len(venue_names) - 1} venues)"
+    
+        # 3. Fallback when venue metadata is absent
+        if selected_uuids:
+            return f"Scorbit Feed ({len(selected_uuids)} machines)"
+        return f"Scorbit Feed ({self._scope_type})"
+    
     async def async_step_machines(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Step 2: Optionally narrow the feed to specific machines."""
         errors: dict[str, str] = {}
-
+    
         if user_input is not None:
             selected: list[str] = user_input.get(CONF_MACHINES) or []
             if len(selected) > 50:
@@ -110,20 +147,19 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             elif not selected and len(self._discovered_machines) > 50:
                 errors["base"] = "scope_too_large"
             else:
-                title = (
-                    f"Scorbit Feed ({len(selected)} machines)"
-                    if selected
-                    else f"Scorbit Feed ({self._scope_type})"
-                )
+                title = self._build_entry_title(selected)
                 entry_data: dict[str, Any] = {
                     CONF_API_KEY: self._api_key,
-                    CONF_BASE_URL: self._base_url,
                 }
                 if selected:
                     entry_data[CONF_MACHINES] = selected
-
-                return self.async_create_entry(title=title, data=entry_data)
-
+    
+                return self.async_create_entry(
+                    title=title,
+                    data=entry_data,
+                    options={CONF_RETAIN_NAMES_FOREVER: False},
+                )
+    
         options: list[SelectOptionDict] = []
         for m in self._discovered_machines:
             uuid = m.get("uuid")
@@ -133,7 +169,7 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             venue = (m.get("venue") or {}).get("name", "")
             label = f"{game} — {venue} ({uuid[:8]})" if venue else f"{game} ({uuid[:8]})"
             options.append(SelectOptionDict(value=uuid, label=label))
-
+    
         schema = vol.Schema(
             {
                 vol.Optional(CONF_MACHINES, default=[]): SelectSelector(
@@ -145,23 +181,24 @@ class ScorbitConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             }
         )
-
+    
         return self.async_show_form(
             step_id="machines",
             data_schema=schema,
             errors=errors,
         )
 
+
 class ScorbitOptionsFlow(config_entries.OptionsFlow):
-    """Handle options for Scorbit Real-Time Feed."""
-    
+    """Handle options for Scorbit."""
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Manage high score name retention options."""
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
-    
+
         current = self.config_entry.options.get(CONF_RETAIN_NAMES_FOREVER, False)
         schema = vol.Schema(
             {
@@ -169,3 +206,4 @@ class ScorbitOptionsFlow(config_entries.OptionsFlow):
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)
+

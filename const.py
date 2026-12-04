@@ -1,7 +1,10 @@
+"""Constants for the Scorbit integration."""
+
 DOMAIN = "scorbit"
 CONF_API_KEY = "api_key"
 CONF_MACHINES = "machines"
 CONF_BASE_URL = "base_url"
+CONF_RETAIN_NAMES_FOREVER = "retain_names_forever"
 
 DEFAULT_BASE_URL = "https://api.scorbit.io"
 FEEDS_PATH = "/api/v2/data-feeds/"
@@ -19,3 +22,6 @@ STORAGE_KEY = f"{DOMAIN}_high_scores"
 STORAGE_VERSION = 1
 RETENTION_DAYS = 30
 MAX_HIGH_SCORES = 5
+
+MAX_CONSECUTIVE_FAILURES = 5
+ERROR_RECOVERY_INTERVAL = 60

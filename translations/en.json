@@ -2,11 +2,10 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to Scorbit Real-Time Feed",
+        "title": "Connect to Scorbit",
         "description": "Enter your Scorbit Developer API key (starts with sb_live_). Your key stays stored securely in Home Assistant and is never sent to browsers.",
         "data": {
-          "api_key": "Scorbit API Key (sb_live_...)",
-          "base_url": "API Base URL"
+          "api_key": "Scorbit API Key (sb_live_...)"
         }
       },
       "machines": {

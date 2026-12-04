@@ -1,3 +1,6 @@
+"""Support for Scorbit sensors."""
+from __future__ import annotations
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -8,6 +11,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from . import ScorbitDirectClient
 from .const import DOMAIN
 
+ONLINE_FEED_STATES = ("live", "connecting", "reconnecting")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -17,8 +22,6 @@ async def async_setup_entry(
     """Set up Scorbit sensors from a config entry."""
     client: ScorbitDirectClient = hass.data[DOMAIN][entry.entry_id]
     tracked_uuids: set[str] = set()
-
-    async_add_entities([ScorbitFeedStatusSensor(client)])
 
     @callback
     def _sync_machines() -> None:
@@ -81,31 +84,18 @@ class ScorbitBaseEntity(SensorEntity):
 
     @property
     def available(self) -> bool:
-        return self._uuid in self._client.machines
+        return (
+            self._uuid in self._client.machines
+            and self._client.status in ONLINE_FEED_STATES
+        )
 
     async def async_added_to_hass(self) -> None:
+        self.async_write_ha_state()
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, self._client.update_signal, self.async_write_ha_state
             )
         )
-
-
-class ScorbitFeedStatusSensor(SensorEntity):
-    """Tracks the connection status of the Scorbit feed."""
-
-    _attr_name = "Scorbit Feed Status"
-    _attr_icon = "mdi:broadcast"
-
-    def __init__(self, client: ScorbitDirectClient) -> None:
-        self._client = client
-        self._attr_unique_id = f"scorbit_feed_status_{client.entry_id}"
-
-    @property
-    def native_value(self) -> str:
-        return self._client.status
-
-    async def async_added_to_hass(self) -> None:
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, self._client.status_signal, self.async_write_ha_state
@@ -117,11 +107,14 @@ class ScorbitMachineStateSensor(ScorbitBaseEntity):
     """Tracks whether a machine is actively playing or idle."""
 
     _attr_name = "Status"
-    _attr_icon = "mdi:pinball"
 
     def __init__(self, client: ScorbitDirectClient, uuid: str, initial_data: dict) -> None:
         super().__init__(client, uuid, initial_data)
         self._attr_unique_id = f"scorbit_{uuid}_status"
+
+    @property
+    def icon(self) -> str:
+        return "mdi:controller" if self.native_value == "playing" else "mdi:controller-off"
 
     @property
     def native_value(self) -> str:
@@ -144,9 +137,18 @@ class ScorbitMachineStateSensor(ScorbitBaseEntity):
                 if active
                 else None
             ),
+            "feed_status": self._client.status,
             "updated_at": machine.get("updated_at"),
             "attribution": "Powered by Scorbit",
         }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, self._client.status_signal, self.async_write_ha_state
+            )
+        )
 
 
 class ScorbitActiveBallSensor(ScorbitBaseEntity):
@@ -158,6 +160,14 @@ class ScorbitActiveBallSensor(ScorbitBaseEntity):
     def __init__(self, client: ScorbitDirectClient, uuid: str, initial_data: dict) -> None:
         super().__init__(client, uuid, initial_data)
         self._attr_unique_id = f"scorbit_{uuid}_ball"
+
+    @property
+    def available(self) -> bool:
+        """Only mark available while a game is actively playing."""
+        if not super().available:
+            return False
+        machine = self._client.machines.get(self._uuid, {})
+        return bool(machine.get("game_in_progress") and not machine.get("game_ended", False))
 
     @property
     def native_value(self) -> int:
@@ -177,6 +187,14 @@ class ScorbitActiveModesSensor(ScorbitBaseEntity):
     def __init__(self, client: ScorbitDirectClient, uuid: str, initial_data: dict) -> None:
         super().__init__(client, uuid, initial_data)
         self._attr_unique_id = f"scorbit_{uuid}_modes"
+
+    @property
+    def available(self) -> bool:
+        """Only mark available while a game is actively playing."""
+        if not super().available:
+            return False
+        machine = self._client.machines.get(self._uuid, {})
+        return bool(machine.get("game_in_progress") and not machine.get("game_ended", False))
 
     @property
     def native_value(self) -> str:
@@ -202,6 +220,11 @@ class ScorbitHighScoreSensor(ScorbitBaseEntity):
     def __init__(self, client: ScorbitDirectClient, uuid: str, initial_data: dict) -> None:
         super().__init__(client, uuid, initial_data)
         self._attr_unique_id = f"scorbit_{uuid}_high_score"
+
+    @property
+    def available(self) -> bool:
+        """Persisted locally, so always remain available."""
+        return True
 
     @property
     def native_value(self) -> int:
@@ -243,6 +266,16 @@ class ScorbitPlayerScoreSensor(ScorbitBaseEntity):
             if entry.get("position") == self._position:
                 return entry
         return None
+
+    @property
+    def available(self) -> bool:
+        """Only mark available while a game is actively playing and this player slot exists."""
+        if not super().available:
+            return False
+        machine = self._client.machines.get(self._uuid, {})
+        if not machine.get("game_in_progress") or machine.get("game_ended", False):
+            return False
+        return self._get_entry() is not None
 
     @property
     def native_value(self) -> int:

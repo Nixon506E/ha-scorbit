@@ -1,0 +1,8 @@
+# Ignore proprietary Scorbit brand assets (download from Scorbit Console)
+custom_components/scorbit/brand/*
+!custom_components/scorbit/brand/README.md
+
+# Standard Python / Home Assistant ignores
+__pycache__/
+*.py[cod]
+.DS_Store

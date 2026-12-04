@@ -1,10 +1,11 @@
 {
   "domain": "scorbit",
-  "name": "Scorbit Real-Time Feed",
-  "codeowners": [],
+  "name": "Scorbit",
+  "codeowners": ["@nixon506e"],
   "config_flow": true,
-  "documentation": "https://github.com/scorbit-io/scorbit-feed",
+  "documentation": "https://github.com/Nixon506E/ha-scorbit",
   "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/Nixon506E/ha-scorbit/issues",
   "requirements": [],
   "version": "0.1.0"
 }
