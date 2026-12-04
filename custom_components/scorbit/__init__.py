@@ -54,6 +54,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         base_url=entry.data.get(CONF_BASE_URL, DEFAULT_BASE_URL).rstrip("/"),
     )
     await client.async_load_high_scores()
+    await client.async_refresh_machine_metadata()
     hass.data[DOMAIN][entry.entry_id] = client
     
     device_registry = dr.async_get(hass)
@@ -154,8 +155,50 @@ class ScorbitDirectClient:
     def update_signal(self) -> str:
         return f"{DOMAIN}_{self.entry_id}_state_updated"
     
+    async def async_refresh_machine_metadata(self) -> None:
+        """Fetch and cache game_name for all machines from Scorbit's REST API."""
+        session = async_get_clientsession(self.hass)
+        url = f"{self._base_url}{PATH_LIST_MACHINES}"
+        try:
+            async with session.get(
+                url,
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                timeout=15,
+            ) as resp:
+                if resp.status != 200:
+                    return
+                payload = await resp.json()
+        except Exception as err:
+            _LOGGER.debug("Failed to fetch machine metadata: %s", err)
+            return
+        
+        machines = (
+            payload
+            if isinstance(payload, list)
+            else payload.get("results") or payload.get("machines") or []
+        )
+        
+        changed = False
+        for item in machines:
+            if not isinstance(item, dict):
+                continue
+            uuid = item.get("machine_uuid") or item.get("uuid") or item.get("id")
+            g_name = item.get("game_name") or item.get("name")
+            if (
+                isinstance(uuid, str)
+                and uuid
+                and isinstance(g_name, str)
+                and g_name
+                and self.machine_names.get(uuid) != g_name
+            ):
+                self.machine_names[uuid] = g_name
+                changed = True
+        
+        if changed:
+            await self.async_save_high_scores()
+    
     async def async_load_high_scores(self) -> None:
-        """Load persisted high scores from Home Assistant storage."""
+        """Load persisted high scores and machine names from Home Assistant storage."""
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self.high_scores = stored.get("high_scores", {})
@@ -165,7 +208,7 @@ class ScorbitDirectClient:
                 await self.async_save_high_scores()
     
     async def async_save_high_scores(self) -> None:
-        """Save high scores to Home Assistant storage."""
+        """Save high scores and machine names to Home Assistant storage."""
         await self._store.async_save(
             {
                 "high_scores": self.high_scores,

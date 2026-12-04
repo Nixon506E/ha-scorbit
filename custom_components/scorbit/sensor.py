@@ -113,7 +113,11 @@ class ScorbitBaseEntity(SensorEntity):
     def __init__(self, client: ScorbitDirectClient, uuid: str, initial_data: dict) -> None:
         self._client = client
         self._uuid = uuid
-        game_name = initial_data.get("game_name", uuid[:6])
+        game_name = (
+            initial_data.get("game_name")
+            or client.machine_names.get(uuid)
+            or uuid[:6]
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uuid)},
             name=f"{game_name} ({uuid[:6]})",

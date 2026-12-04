@@ -55,7 +55,11 @@ class ScorbitResetHighScoresButton(ButtonEntity):
     ) -> None:
         self._client = client
         self._uuid = uuid
-        game_name = initial_data.get("game_name", uuid[:6])
+        game_name = (
+            initial_data.get("game_name")
+            or client.machine_names.get(uuid)
+            or uuid[:6]
+        )
         self._attr_unique_id = f"scorbit_{uuid}_reset_high_scores"
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, uuid)},
