@@ -206,19 +206,19 @@ class ScorbitOptionsFlow(config_entries.OptionsFlow):
             {
                 vol.Optional(
                     CONF_RETAIN_NAMES_FOREVER,
-                    default=self._config_entry.options.get(
+                    default=self.config_entry.options.get(
                         CONF_RETAIN_NAMES_FOREVER, False
                     ),
                 ): bool,
                 vol.Optional(
                     CONF_SAVE_SESSION_GRAPHS,
-                    default=self._config_entry.options.get(
+                    default=self.config_entry.options.get(
                         CONF_SAVE_SESSION_GRAPHS, True
                     ),
                 ): bool,
                 vol.Optional(
                     CONF_SESSION_CLEAR_MINUTES,
-                    default=self._config_entry.options.get(
+                    default=self.config_entry.options.get(
                         CONF_SESSION_CLEAR_MINUTES,
                         DEFAULT_SESSION_CLEAR_MINUTES,
                     ),
