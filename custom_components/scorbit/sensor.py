@@ -1,6 +1,8 @@
 """Support for Scorbit sensors."""
 from __future__ import annotations
 
+from copy import deepcopy
+
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
@@ -278,8 +280,10 @@ class ScorbitHighScoreSensor(ScorbitBaseEntity):
             "name_retention_mode": (
                 "forever" if self._client.retain_names_forever else "30_days_rolling"
             ),
-            "top_scores": board,
-            "session_history": self._client.session_history.get(self._uuid, {}),
+            "top_scores": deepcopy(board),
+            "session_history": deepcopy(
+                self._client.session_history.get(self._uuid, {})
+            ),
         }
 
 

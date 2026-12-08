@@ -277,6 +277,7 @@ class ScorbitDirectClient:
             scores_map: dict[str, int] = {}
             player_names: dict[str, str] = {}
             active_ball = 0
+            active_player: str | None = None
             active_modes: list[str] = []
         
             for entry in machine.get("scores", []):
@@ -297,17 +298,19 @@ class ScorbitDirectClient:
         
                 if entry.get("ball_in_progress"):
                     active_ball = int(entry.get("ball") or 0)
+                    active_player = pos
                     active_modes = list(entry.get("modes") or [])
         
             session["player_names"] = player_names
             points: list[dict[str, Any]] = session["points"]
             last = points[-1] if points else None
         
-            # Only append if score, ball, or modes changed (or game just ended)
+            # Only append when telemetry changes or the game ends.
             if (
                 last is None
                 or last["scores"] != scores_map
                 or last["ball"] != active_ball
+                or last.get("active_player") != active_player
                 or last["modes"] != active_modes
                 or not is_playing
             ):
@@ -317,6 +320,7 @@ class ScorbitDirectClient:
                     {
                         "t": now_ms,
                         "ball": active_ball,
+                        "active_player": active_player,
                         "modes": active_modes,
                         "scores": scores_map,
                     }
@@ -445,7 +449,7 @@ class ScorbitDirectClient:
         return changed
 
     def _compact_session_snapshot(self, uuid: str) -> dict[str, Any] | None:
-        """Return a downsampled copy of session_history preserving all ball/mode transitions."""
+        """Return a downsampled history preserving ball, player, and mode transitions."""
         raw = self.session_history.get(uuid)
         if not isinstance(raw, dict):
             return None
@@ -461,6 +465,7 @@ class ScorbitDirectClient:
             for idx in range(1, len(pts)):
                 if (
                     pts[idx].get("ball") != pts[idx - 1].get("ball")
+                    or pts[idx].get("active_player") != pts[idx - 1].get("active_player")
                     or pts[idx].get("modes") != pts[idx - 1].get("modes")
                 ):
                     must_keep.add(idx)
